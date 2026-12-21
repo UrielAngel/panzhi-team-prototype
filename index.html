@@ -418,6 +418,7 @@ textarea { resize:vertical;min-height:63px; }.form { display:grid;gap:10px; }.gr
 .platform-help svg {width:17px;height:17px;}
 .frame-sample .person {box-shadow:none;}
 .team-buttons {margin-top:7px;}
+.team-dissolve {width:100%;margin-top:7px;color:#ff94ad;}
 
 /* Game-circle features sit beside the two main destinations. */
 .hub-social {display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:7px;}
@@ -2284,16 +2285,46 @@ const frames=[["plain","默认名片"],["ruby","赤焰边框"],["line","流光�
 let searchQuery="";
 function getTeam(id){return s.teamRooms.find(x=>x.id===id);}
 function openTeams(gid){return s.teamRooms.filter(x=>x.game===gid&&!x.closed);}
-function teamState(x){return x.closed?"已关房":x.users.length>=x.cap?"队伍已满":"招募中";}
+function teamState(x){return x.users.length>=x.cap?"队伍已满":"招募中";}
+function passwordField(required=false){
+  return '<label class="field">入队密码'+(required?"":"（选填）")+
+    '<input type="password" name="teamPassword" autocomplete="off" minlength="4" maxlength="16" pattern="[A-Za-z0-9]{4,16}" '+
+    'title="请输入 4–16 位字母或数字" placeholder="4–16 位字母或数字"'+(required?" required":"")+'></label>';
+}
+function showTeamPassword(room, editing=false){
+  const heading=editing?(room.password?"修改入队密码":"设置入队密码"):"输入入队密码";
+  modal(heading,'<form class="form" data-form="'+(editing?"teamPassword":"teamUnlock")+'" data-id="'+escapeHtml(room.id)+'">'+
+    passwordField(true)+'<p class="form-error" role="alert" hidden></p><button class="primary">'+(editing?"保存密码":"加入车队")+'</button>'+
+    (editing&&room.password?btn("移除密码","secondary",act("teamPasswordRemove",room.id)):"")+'</form>');
+}
+function teamFormError(form,message){
+  const error=form.querySelector(".form-error");
+  error.textContent=message;error.hidden=false;
+}
+function joinTeam(room,user){
+  if(!room||room.closed||!user||room.users.includes(user))return false;
+  if(room.users.length>=room.cap){say("队伍已满");return false;}
+  room.users.push(user);
+  if(!save()){room.users.pop();say("未能加入，请重试");return false;}
+  if(dlg.open)dlg.close();
+  render(true);say("已加入");return true;
+}
+function updateTeamPassword(room,password){
+  if(!room||room.closed||room.host!==socialRole())return;
+  const previous=room.password;
+  room.password=password;
+  if(!save()){room.password=previous;say("密码未更新，请重试");return;}
+  dlg.close();render(true);say(password?"密码已保存":"密码已移除");
+}
 function teamCard(x){
   return '<button class="team-card" '+dest("team/"+x.id)+'>'+avatar(x.host)+'<div class="grow"><strong>'+escapeHtml(x.head)+
-    '</strong><p>'+n(x.host)+' · '+escapeHtml(x.mode)+'</p></div><div class="team-state">'+tag(teamState(x),"rose")+
+    '</strong><p>'+n(x.host)+' · '+escapeHtml(x.mode)+(x.password?" · 需密码":"")+'</p></div><div class="team-state">'+tag(teamState(x),"rose")+
     '<span>'+x.users.length+' / '+x.cap+' 人</span></div>'+ico("more")+'</button>';
 }
 function teamDirectory(){
   const teams=openTeams(s.game);
   return header("游戏车队","home")+scroll(gameChooser()+
-    title(games[s.game].name+"车队","玩家发起的免费组队。进房聊玩法，合适就加入。")+
+    title(games[s.game].name+"车队","玩家发起的免费组队，带密码的车队需验证后加入。")+
     (teams.length?'<div class="stack">'+teams.map(teamCard).join("")+'</div>':empty("暂时没有公开房","你可以先开一间，等队友加入。")))+
     (isBuyer()?foot(btn("创建车队","primary",dest("createteam"),"plus")):"");
 }
@@ -2304,8 +2335,8 @@ function createTeam(fromPublish=false){
     '<form id="new-team" class="form" data-form="teamcreate"><label class="field">车队名称<input name="head" maxlength="28" required placeholder="例如：绝密航天缺一位"></label>'+
     '<label class="field">游戏<select name="teamGame">'+picker(Object.entries(games).map(([id,game])=>[id,game.name]),s.game)+'</select></label><div class="split"><label class="field">游戏模式<select name="mode">'+picker(modes[s.game].map(x=>[x,x]))+'</select></label>'+
     '<label class="field">队伍人数<input name="cap" type="number" min="2" max="'+cap+'" value="'+cap+'" required></label></div>'+
-    '<label class="field">想和队友说什么<textarea name="text" maxlength="140" placeholder="例如：晚上开麦，约好分工就开"></textarea></label></form>'+
-    '<div class="gap">'+hint("公开免费房","房间发布后，其他玩家可以从游戏圈找到并加入。","people")+'</div>')+
+    '<label class="field">想和队友说什么<textarea name="text" maxlength="140" placeholder="例如：晚上开麦，约好分工就开"></textarea></label>'+passwordField()+'</form>'+
+    '<div class="gap">'+hint("公开免费房","发布后所有玩家可见。设置密码后，凭密码加入。","people")+'</div>')+
     foot('<button class="primary" type="submit" form="new-team">'+ico("plus")+'创建车队</button>');
 }
 const recruitCounts=[1,2,3,4,5];
@@ -2342,7 +2373,7 @@ function updateRecruitment(form,changeGame){
   form.querySelector(".form-error").hidden=true;
 }
 function showRecruitment(room){
-  if(!isBuyer()||!room||room.closed)return;
+  if(!isBuyer()||!room||room.closed||(room.password&&!room.users.includes(socialRole())))return;
   const existing=room.recruitment?.[s.role];
   modal("大神招募",'<form class="form recruit-form" data-form="teamRecruitment" data-id="'+escapeHtml(room.id)+'">'+
     '<label class="field">游戏<select name="recruitGame">'+picker(Object.entries(games).map(([id,data])=>[id,data.name]),existing?.game||room.game)+'</select></label>'+
@@ -2357,7 +2388,7 @@ function showRecruitment(room){
 }
 function publishRecruitment(form,roomId){
   const room=getTeam(roomId), quote=recruitmentQuote(form);
-  if(!isBuyer()||!room||room.closed||!quote||!dlg.open)return;
+  if(!isBuyer()||!room||room.closed||!quote||!dlg.open||(room.password&&!room.users.includes(socialRole())))return;
   const previous=room.recruitment;
   room.recruitment={...previous,[s.role]:quote};
   if(!save()){
@@ -2382,20 +2413,23 @@ function recruitmentEntry(room){
 function teamRoom(x){
   if(!x)return blocked("teamlist");
   const user=socialRole(), host=user===x.host, joined=x.users.includes(user), full=x.users.length>=x.cap;
+  if(x.closed)return header("车队房间","teamlist")+scroll(empty("车队已解散","可以返回车队列表，看看其他招募。"))+foot(btn("返回车队列表","primary",dest("teamlist")));
+  const protectedPreview=x.password&&!joined;
   const activeMics=x.mics||[];
   const seats=x.users.map(id=>'<div class="seat '+(activeMics.includes(id)?"on":"")+'">'+avatar(id)+'<strong>'+n(id)+'</strong><span>'+
     (id===x.host?"房主":"队友")+(activeMics.includes(id)?" · 在麦":"")+'</span></div>').join("")+
     Array.from({length:x.cap-x.users.length},()=>'<div class="seat"><span class="seaticon">'+ico("plus")+'</span><strong>空位</strong></div>').join("");
-  const thread=x.chat.map(m=>'<div class="chat '+(m.who===user?"mine":"")+'">'+avatar(m.who)+'<div><span class="muted">'+n(m.who)+'</span><div class="bubble">'+escapeHtml(m.text)+'</div></div></div>').join("");
+  const thread=(protectedPreview?[]:x.chat).map(m=>'<div class="chat '+(m.who===user?"mine":"")+'">'+avatar(m.who)+'<div><span class="muted">'+n(m.who)+'</span><div class="bubble">'+escapeHtml(m.text)+'</div></div></div>').join("");
   const mic=joined?btn(activeMics.includes(user)?"下麦":"上麦","secondary",act("teamMic",x.id),"voice"):"";
-  const control=host?btn("关闭房间","secondary",act("teamCloseAsk",x.id)):
+  const control=host?btn(x.password?"修改密码":"设置密码","secondary",act("teamPasswordAsk",x.id)):
     btn(joined?"退出":full?"队伍已满":"加入",joined||full?"secondary":"primary",act("teamJoin",x.id)+(full&&!joined?' disabled':""),"people");
   return header("车队房间","teamlist")+scroll(
     '<section class="team-stage"><div class="spread">'+tag(games[x.game].name,"rose")+'<span class="online">'+teamState(x)+'</span></div>'+
-    '<h2>'+escapeHtml(x.head)+'</h2><p>'+escapeHtml(x.mode)+' · 玩家公开房 · 免费加入</p><div class="seats">'+seats+'</div></section>'+
-    recruitmentEntry(x)+(x.note?section("组队说明",hint("房主留言",escapeHtml(x.note),"flag")):"")+
-    section("队伍聊天",thread||empty("等队友进房","加入后，可以在这里聊地图和分工。")))+
-    (user&&!x.closed?foot((joined?composerFor("teamchat",x.id,"和队友聊两句"):"")+(mic?'<div class="split team-buttons">'+mic+control+'</div>':control)):"");
+    '<h2>'+escapeHtml(x.head)+'</h2><p>'+escapeHtml(x.mode)+(x.password?" · 需密码加入":" · 免费加入")+'</p>'+(protectedPreview?"":'<div class="seats">'+seats+'</div>')+'</section>'+
+    (protectedPreview?"":recruitmentEntry(x))+(x.note?section("组队说明",hint("房主留言",escapeHtml(x.note),"flag")):"")+
+    (protectedPreview?"":section("队伍聊天",thread||empty("等队友进房","加入后，可以在这里聊地图和分工。"))))+
+    (user&&!x.closed?foot((joined?composerFor("teamchat",x.id,"和队友聊两句"):"")+(mic?'<div class="split team-buttons">'+mic+control+'</div>':control)+
+      (host?btn("解散车队","secondary team-dissolve",act("teamCloseAsk",x.id)):"")):"");
 }
 function searchView(){
   const query=searchQuery.toLowerCase();
@@ -3165,7 +3199,7 @@ function platformShortcut(label,summary,path,art,tone){
 function homeTeamTile(team){
   const seats=team.cap-team.users.length;
   return '<button class="b-team-tile" '+dest("team/"+team.id)+'><span class="b-team-cover '+games[team.game].art+'">'+
-    '<span class="b-team-tag">'+escapeHtml(team.mode)+'</span><span class="b-team-status"><i></i>缺 '+seats+' 人</span></span>'+
+    '<span class="b-team-tag">'+escapeHtml(team.mode)+'</span><span class="b-team-status"><i></i>'+(team.password?'需密码 · ':'')+(seats?'缺 '+seats+' 人':'已满')+'</span></span>'+
     '<span class="b-team-detail"><strong>'+escapeHtml(team.head)+'</strong><span class="team-note">'+escapeHtml(team.note||"")+'</span>'+
     '<span class="team-people">'+team.users.slice(0,3).map(avatar).join("")+
     '<small>'+team.users.length+' / '+team.cap+' 人</small></span></span></button>';
@@ -3563,11 +3597,21 @@ document.addEventListener("click",event=>{
       const x=getTeam(id), user=socialRole();
       if(!x||x.closed||!user||user===x.host)break;
       if(x.users.includes(user)){
-        x.users=x.users.filter(who=>who!==user);x.mics=(x.mics||[]).filter(who=>who!==user);say("已退出");
-      }
-      else if(x.users.length<x.cap){x.users.push(user);say("已加入");}
-      save();render(true);break;
+        const {users,mics}=x;
+        x.users=users.filter(who=>who!==user);x.mics=(mics||[]).filter(who=>who!==user);
+        if(!save()){Object.assign(x,{users,mics});say("未能退出，请重试");break;}
+        render(true);say("已退出");
+      }else if(x.users.length>=x.cap)say("队伍已满");
+      else if(x.password)showTeamPassword(x);
+      else joinTeam(x,user);
+      break;
     }
+    case "teamPasswordAsk": {
+      const x=getTeam(id);
+      if(x&&!x.closed&&x.host===socialRole())showTeamPassword(x,true);
+      break;
+    }
+    case "teamPasswordRemove": updateTeamPassword(getTeam(id),"");break;
     case "teamMic": {
       const x=getTeam(id),user=socialRole();
       if(!x||x.closed||!user||!x.users.includes(user))break;
@@ -3578,13 +3622,16 @@ document.addEventListener("click",event=>{
     case "teamCloseAsk": {
       const x=getTeam(id);
       if(!x||x.host!==socialRole()||x.closed)break;
-      modal("关闭组队房？",'<p class="muted">关房后，其他玩家无法继续加入。</p><div class="split gap">'+
-        btn("继续招募","secondary",act("close"))+btn("关闭房间","primary",act("teamClose",id))+'</div>');break;
+      modal("解散车队？",'<p class="muted">解散后，成员将退出房间，车队也会从招募列表移除。</p><div class="split gap">'+
+        btn("取消","secondary",act("close"))+btn("确认解散","primary",act("teamClose",id))+'</div>');break;
     }
     case "teamClose": {
       const x=getTeam(id);
       if(!x||x.host!==socialRole()||x.closed)break;
-      x.closed=true;x.mics=[];save();dlg.close();render(true);break;
+      const {users,mics}=x;
+      Object.assign(x,{closed:true,users:[],mics:[]});
+      if(!save()){Object.assign(x,{closed:false,users,mics});say("未能解散，请重试");break;}
+      dlg.close();go("teamlist");say("车队已解散");break;
     }
     case "followRing": {
       const user=socialRole();
@@ -3703,6 +3750,18 @@ document.addEventListener("submit",event=>{
   if(form==="offer"){offerFromDraft(f);return;}
   if(form==="teamRecruitment"){publishRecruitment(f,id);return;}
   const data=new FormData(f),body=String(data.get("text")||"").trim();
+  if(form==="teamPassword"||form==="teamUnlock"){
+    const room=getTeam(id), password=String(data.get("teamPassword")||"");
+    if(!room||room.closed){teamFormError(f,"车队已解散");return;}
+    if(form==="teamPassword"){
+      if(/^[A-Za-z0-9]{4,16}$/.test(password))updateTeamPassword(room,password);
+      return;
+    }
+    if(room.users.length>=room.cap){teamFormError(f,"队伍已满");return;}
+    if(room.password&&password!==room.password){teamFormError(f,"密码不正确，请重试");return;}
+    joinTeam(room,socialRole());
+    return;
+  }
   if(form==="videoPost"){void publishVideo(f,data,body);return;}
   if(form==="videoReply"){submitVideoReply(id,body);return;}
   if(form==="roomSearch"){channelSearch=String(data.get("query")||"").trim();render(true);return;}
@@ -3728,8 +3787,12 @@ document.addEventListener("submit",event=>{
     const head=String(data.get("head")||"").trim(), mode=String(data.get("mode")||""), cap=Number(data.get("cap"));
     const game=data.get("teamGame");
     if(!head||!modes[game]?.includes(mode)||!Number.isInteger(cap)||cap<2||cap>(game==="v"?5:3))return;
-    const x={id:"T"+crypto.randomUUID(),game,host:s.role,head,mode,note:body,cap,users:[s.role],chat:[]};
-    s.teamRooms.unshift(x);save();go("team/"+x.id);return;
+    const password=String(data.get("teamPassword")||"");
+    if(password&&!/^[A-Za-z0-9]{4,16}$/.test(password))return;
+    const x={id:"T"+crypto.randomUUID(),game,host:s.role,head,mode,note:body,cap,users:[s.role],chat:[],password};
+    s.teamRooms.unshift(x);
+    if(!save()){s.teamRooms.shift();say("未能创建，请重试");return;}
+    go("team/"+x.id);return;
   }
   if(form==="teamchat"&&isBuyer()&&body){
     const x=getTeam(id);
